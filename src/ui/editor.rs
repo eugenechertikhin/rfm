@@ -1,15 +1,17 @@
 //! Рендер встроенного редактора.
 
 use super::*;
-use crate::app::Editor;
+use crate::app::{disp_width, Editor};
 use ratatui::text::{Line, Span};
 
-/// Заменяет непечатные символы на `.` (ширина 1 — колонка соответствует символу).
-fn sanitize_char(c: char) -> char {
-    if c.is_control() {
-        '.'
+/// Экранный вид символа: таб — `tab_width` пробелов, прочие управляющие — `.`.
+fn cell_text(c: char, tab_width: usize) -> String {
+    if c == '\t' {
+        " ".repeat(tab_width)
+    } else if c.is_control() {
+        ".".to_string()
     } else {
-        c
+        c.to_string()
     }
 }
 
@@ -45,21 +47,27 @@ pub(super) fn render_editor(f: &mut Frame, area: Rect, ed: &mut Editor, theme: &
         }
         let base = if sel.is_some_and(|(a, b)| (a..=b).contains(&li)) { sel_style } else { base };
         let rect = Rect::new(inner.x, inner.y + row, inner.width, 1);
-        let visible: String = ed.lines[li].chars().skip(ed.hoff).map(sanitize_char).collect();
+        let tw = ed.tab_width;
+        let chars: Vec<char> = ed.lines[li].chars().skip(ed.hoff).collect();
+        let text = |cs: &[char]| -> String { cs.iter().map(|&c| cell_text(c, tw)).collect() };
         let line = if active && li == ed.cur_line {
-            // Строка с курсором: до курсора / символ под курсором / после.
+            // Строка с курсором: до курсора / ячейка курсора / после. Курсор на табе —
+            // на первой из его ячеек, остальные ячейки таба — обычным фоном.
             let col = ed.cur_col - ed.hoff; // ensure_visible гарантирует cur_col >= hoff
-            let chars: Vec<char> = visible.chars().collect();
-            let pre: String = chars.iter().take(col).collect();
-            let cur: String = chars.get(col).map_or(" ".to_string(), |c| c.to_string());
-            let post: String = chars.iter().skip(col + 1).collect();
+            let pre = text(&chars[..col.min(chars.len())]);
+            let (cur, tail) = match chars.get(col) {
+                Some(&c) if c == '\t' => (" ".to_string(), " ".repeat(disp_width(c, tw).saturating_sub(1))),
+                Some(&c) => (cell_text(c, tw), String::new()),
+                None => (" ".to_string(), String::new()),
+            };
+            let post = format!("{tail}{}", text(chars.get(col + 1..).unwrap_or(&[])));
             Line::from(vec![
                 Span::styled(pre, base),
                 Span::styled(cur, cur_style),
                 Span::styled(post, base),
             ])
         } else {
-            Line::from(Span::styled(visible, base))
+            Line::from(Span::styled(text(&chars), base))
         };
         f.render_widget(Paragraph::new(line).style(base), rect);
     }

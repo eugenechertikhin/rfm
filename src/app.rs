@@ -16,7 +16,7 @@ mod sudo;
 mod viewer;
 pub use cmdline::CmdLine;
 pub use complete::Completion;
-pub use editor::Editor;
+pub use editor::{disp_width, Editor};
 pub use select::marked_summary;
 pub use panel::{Panel, SortKey};
 pub use settings::{SettingId, SettingRow, SettingsState, SETTINGS_FIRST, SETTINGS_LEFT};
@@ -223,13 +223,17 @@ impl App {
             let _ = panel.reload(config.show_hidden, view);
             // Восстанавливаем открытый просмотрщик.
             if let Some((vpath, voff)) = ps.viewer {
-                panel.viewer = load_viewer(&vpath, voff, config.view_hex, config.view_wrap);
+                panel.viewer = load_viewer(&vpath, voff, config.view_hex, config.view_wrap).map(|mut v| {
+                    v.set_tab_width(crate::config::clamp_tab_width(config.tab_width));
+                    v
+                });
             }
             // Восстанавливаем открытый редактор (курсор клампится к содержимому:
             // файл мог измениться между запусками).
             if let Some((epath, line, col)) = ps.editor {
                 panel.editor = Editor::load(&epath)
                     .map(|mut e| {
+                        e.tab_width = crate::config::clamp_tab_width(config.tab_width);
                         e.restore_cursor(line, col);
                         e
                     })

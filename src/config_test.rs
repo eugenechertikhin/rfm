@@ -42,3 +42,17 @@ fn save_and_reload_from_disk() {
     env::remove_var("RFM_CONFIG");
     fs::remove_file(&tmp).ok();
 }
+
+#[test]
+fn tab_width_defaults_to_four_and_is_clamped() {
+    // Нет ключа в конфиге — дефолт 4.
+    let cfg: Config = toml::from_str("").unwrap();
+    assert_eq!(cfg.tab_width, DEFAULT_TAB_WIDTH);
+    assert_eq!(DEFAULT_TAB_WIDTH, 4);
+    let cfg: Config = toml::from_str("tab_width = 2").unwrap();
+    assert_eq!(cfg.tab_width, 2);
+    // Значения вне диапазона приводятся к 1..=8.
+    assert_eq!(clamp_tab_width(0), 1);
+    assert_eq!(clamp_tab_width(3), 3);
+    assert_eq!(clamp_tab_width(100), MAX_TAB_WIDTH);
+}

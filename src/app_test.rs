@@ -1007,7 +1007,7 @@ fn help_opens_scrolls_and_closes() {
 #[test]
 fn sanitize_replaces_control_chars() {
     // bell/nul → '.', таб → пробелы, печатные — как есть.
-    let s = sanitize_line("a\x07b\tc\x00");
+    let s = sanitize_line("a\x07b\tc\x00", 4);
     assert_eq!(s, "a.b    c.");
 }
 
@@ -1068,8 +1068,8 @@ fn settings_viewer_hex_toggle() {
     let mut app = app_with(vec![]);
     app.handle_key(ctrl('x'));
     app.handle_key(key(KeyCode::Char('x')));
-    // → hex (секция Viewer): 8 шагов от show_hidden.
-    for _ in 0..8 {
+    // → hex (секция Viewer): 9 шагов от show_hidden.
+    for _ in 0..9 {
         app.handle_key(key(KeyCode::Down));
     }
     let before = app.config.view_hex;
@@ -1306,7 +1306,7 @@ fn settings_edit_view_string() {
     let mut app = app_with(vec![]);
     app.handle_key(ctrl('x'));
     app.handle_key(key(KeyCode::Char('x')));
-    for _ in 0..7 {
+    for _ in 0..8 {
         app.handle_key(key(KeyCode::Down)); // → view (секция Viewer)
     }
     app.handle_key(key(KeyCode::Enter)); // начать редактирование (буфер="internal")
@@ -1325,7 +1325,7 @@ fn settings_save_closes_window() {
     let mut app = app_with(vec![]);
     app.handle_key(ctrl('x'));
     app.handle_key(key(KeyCode::Char('x')));
-    for _ in 0..13 {
+    for _ in 0..14 {
         app.handle_key(key(KeyCode::Down)); // → строка кнопок (Save выбран)
     }
     app.handle_key(key(KeyCode::Enter));
@@ -1338,7 +1338,7 @@ fn panel_view_override_cycles() {
     let mut app = app_with(vec![]);
     app.handle_key(ctrl('x'));
     app.handle_key(key(KeyCode::Char('x')));
-    for _ in 0..11 {
+    for _ in 0..12 {
         app.handle_key(key(KeyCode::Down)); // → Panel 1 · file_list_view
     }
     assert_eq!(app.active_panel().view_override, None);
@@ -1355,7 +1355,7 @@ fn panel_columns_setting() {
     let mut app = app_with(vec![entry("a"), entry("b")]);
     app.handle_key(ctrl('x'));
     app.handle_key(key(KeyCode::Char('x')));
-    for _ in 0..12 {
+    for _ in 0..13 {
         app.handle_key(key(KeyCode::Down)); // → Panel 1 · columns
     }
     app.handle_key(key(KeyCode::Right)); // columns 1 -> 2

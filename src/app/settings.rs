@@ -72,6 +72,7 @@ impl App {
         }
         self.config = s.orig_config;
         self.theme = resolve_theme(&self.config);
+        self.apply_tab_width();
         if self.panel_settings() != s.orig_panels {
             for (p, (view, cols)) in self.panels.iter_mut().zip(s.orig_panels) {
                 if p.columns != cols {
@@ -229,6 +230,12 @@ impl App {
                 self.config.config_save = order[next];
                 self.mark_settings_dirty();
             }
+            SettingId::TabWidth => {
+                let w = crate::config::clamp_tab_width(self.config.tab_width) as i32 + dir;
+                self.config.tab_width = crate::config::clamp_tab_width(w.max(1) as usize);
+                self.apply_tab_width();
+                self.mark_settings_dirty();
+            }
             SettingId::View => {
                 let cur = self.config.view.clone();
                 if let Some(s) = self.settings.as_mut() {
@@ -269,6 +276,19 @@ impl App {
                 p.columns = (p.columns as i32 + dir).clamp(1, MAX_COLUMNS as i32) as usize;
                 p.grid_left = 0;
                 self.panels_dirty = true;
+            }
+        }
+    }
+
+    /// Ширина табуляции из конфига — во все открытые просмотрщики и редакторы.
+    pub(super) fn apply_tab_width(&mut self) {
+        let w = crate::config::clamp_tab_width(self.config.tab_width);
+        for p in self.panels.iter_mut() {
+            if let Some(v) = p.viewer.as_mut() {
+                v.set_tab_width(w);
+            }
+            if let Some(e) = p.editor.as_mut() {
+                e.tab_width = w;
             }
         }
     }
@@ -348,6 +368,7 @@ pub enum SettingId {
     Theme,
     PauseAfterCommand,
     ConfigSave,
+    TabWidth,
     // Panel N (индекс панели)
     PanelView(usize),
     PanelColumns(usize),
@@ -383,6 +404,7 @@ pub const SETTINGS_LEFT: &[SettingRow] = &[
     SettingRow::Field(SettingId::Theme),
     SettingRow::Field(SettingId::PauseAfterCommand),
     SettingRow::Field(SettingId::ConfigSave),
+    SettingRow::Field(SettingId::TabWidth),
     SettingRow::Header("Viewer"),
     SettingRow::Field(SettingId::View),
     SettingRow::Field(SettingId::ViewHex),

@@ -321,12 +321,14 @@ fn ctrl_keys_do_not_insert() {
 }
 
 #[test]
-fn tab_inserts_four_spaces() {
+fn tab_inserts_tab_char() {
+    // Tab вставляет настоящую табуляцию (на экране — tab_width пробелов), это один символ.
     let (mut app, dir) = app_with_editor("x\n");
     app.handle_key(key(KeyCode::Tab));
+    assert_eq!(app.active_panel().editor.as_ref().unwrap().cur_col, 1);
     app.handle_key(ctrl('x'));
     app.handle_key(key(KeyCode::Char('s')));
-    assert_eq!(file_text(&dir), "    x\n");
+    assert_eq!(file_text(&dir), "\tx\n");
     fs::remove_dir_all(&dir).ok();
 }
 
@@ -741,5 +743,63 @@ fn uppercase_v_opens_viewer_fullscreen_and_tab_is_ignored() {
     assert!(!app.active_panel().fullscreen, "lowercase opens in panel");
     app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.active, 1, "in-panel viewer keeps Tab switching");
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn disp_width_of_tab_control_and_wide_chars() {
+    assert_eq!(disp_width('\t', 4), 4);
+    assert_eq!(disp_width('\t', 2), 2);
+    assert_eq!(disp_width('\x07', 4), 1); // рисуется `.`
+    assert_eq!(disp_width('a', 4), 1);
+    assert_eq!(disp_width('漢', 4), 2);
+}
+
+#[test]
+fn tab_is_one_char_for_cursor_and_deletion() {
+    let (mut ed, dir) = editor_with("\tab\n");
+    ed.tab_width = 4;
+    ed.move_right();
+    assert_eq!(ed.cur_col, 1); // таб перескакивается целиком
+    assert!(ed.backspace());
+    assert_eq!(ed.lines[0], "ab"); // и удаляется целиком
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn click_on_tab_cells_maps_to_tab_char() {
+    let (mut ed, dir) = editor_with("\tab\n");
+    ed.tab_width = 4;
+    // Ячейки 0..3 — таб (символ 0), ячейка 4 — 'a' (символ 1), 5 — 'b'.
+    ed.click_at(0, 3);
+    assert_eq!(ed.cur_col, 0);
+    ed.click_at(0, 4);
+    assert_eq!(ed.cur_col, 1);
+    ed.click_at(0, 5);
+    assert_eq!(ed.cur_col, 2);
+    ed.click_at(0, 50); // за концом строки — клампится
+    assert_eq!(ed.cur_col, 3);
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn horizontal_scroll_accounts_for_tab_width() {
+    // Строка: 3 таба по 4 ячейки, затем 'x'. Окно — 10 ячеек.
+    let (mut ed, dir) = editor_with("\t\t\tx\n");
+    ed.tab_width = 4;
+    ed.cur_col = 2; // третий таб: ячейки 8..11 — не влезает в 10
+    ed.ensure_visible(5, 10);
+    assert_eq!(ed.hoff, 1); // со второго таба: ячейки 0..7 — влезает
+    ed.ensure_visible(5, 10);
+    assert_eq!(ed.hoff, 1); // уже виден — окно не двигается
+    // Окно 6 ячеек, курсор на 'x' (символ 3): от hoff=0 — 13 ячеек, от 1 — 9,
+    // от 2 — последний таб + 'x' = 5 ≤ 6.
+    ed.hoff = 0;
+    ed.cur_col = 3;
+    ed.ensure_visible(5, 6);
+    assert_eq!(ed.hoff, 2);
+    ed.cur_col = 0;
+    ed.ensure_visible(5, 10);
+    assert_eq!(ed.hoff, 0); // курсор левее окна — окно к курсору
     fs::remove_dir_all(&dir).ok();
 }

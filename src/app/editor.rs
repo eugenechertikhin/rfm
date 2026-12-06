@@ -43,6 +43,20 @@ pub struct Editor {
     pub sel: Option<(usize, usize)>,
     /// Временная копия удалённого файла: после записи на диск заливается обратно.
     pub copy: Option<crate::vfs::transfer::LocalCopy>,
+    /// Ширина табуляции: `\t` занимает на экране столько ячеек (показывается пробелами).
+    pub tab_width: usize,
+}
+
+/// Экранная ширина символа в редакторе: таб — `tab_width` ячеек, прочие
+/// управляющие — 1 (рисуются `.`), остальные — по unicode-width.
+pub fn disp_width(c: char, tab_width: usize) -> usize {
+    if c == '\t' {
+        tab_width
+    } else if c.is_control() {
+        1
+    } else {
+        UnicodeWidthChar::width(c).unwrap_or(0)
+    }
 }
 
 impl Editor {
@@ -77,6 +91,7 @@ impl Editor {
             trailing_newline,
             sel: None,
             copy: None,
+            tab_width: crate::config::DEFAULT_TAB_WIDTH,
         })
     }
 
@@ -284,14 +299,14 @@ impl Editor {
 
     /// Ставит курсор по клику мыши: `row` — строка внутри видимой области,
     /// `disp_col` — экранная колонка от левого края области. Строка — от `voff`,
-    /// колонка мапится в индекс символа по unicode-width (широкие CJK — 2 ячейки);
-    /// клик за концом строки/текста клампится.
+    /// колонка мапится в индекс символа по экранной ширине (широкие CJK — 2 ячейки,
+    /// таб — `tab_width`); клик за концом строки/текста клампится.
     pub fn click_at(&mut self, row: usize, disp_col: usize) {
         self.cur_line = (self.voff + row).min(self.lines.len().saturating_sub(1));
         let mut w = 0usize;
         let mut col = self.hoff;
         for c in self.lines[self.cur_line].chars().skip(self.hoff) {
-            let cw = UnicodeWidthChar::width(c).unwrap_or(0);
+            let cw = disp_width(c, self.tab_width);
             if w + cw > disp_col {
                 break;
             }
@@ -328,8 +343,16 @@ impl Editor {
         }
         if self.cur_col < self.hoff {
             self.hoff = self.cur_col;
-        } else if self.cur_col >= self.hoff + cols {
-            self.hoff = self.cur_col + 1 - cols;
+            return;
+        }
+        // Курсор (символ под ним, в конце строки — одна ячейка) должен целиком
+        // помещаться в `cols` ячеек от `hoff`: сдвигаем `hoff` вправо, пока не влезет.
+        let chars: Vec<char> = self.lines[self.cur_line].chars().collect();
+        let cell = |i: usize| chars.get(i).map_or(1, |&c| disp_width(c, self.tab_width).max(1));
+        let mut width: usize = (self.hoff..=self.cur_col).map(cell).sum();
+        while width > cols && self.hoff < self.cur_col {
+            width -= cell(self.hoff);
+            self.hoff += 1;
         }
     }
 }
@@ -346,7 +369,7 @@ Edit (buffer in memory):
   printable              insert at cursor
   Enter                  split line
   Backspace / Delete     delete left / under cursor
-  Tab                    insert 4 spaces
+  Tab                    insert tab (shown as tab_width spaces)
   c-u / c-k              kill to start / end of line
   c-w                    kill word left
   c-y                    delete line
@@ -377,7 +400,8 @@ impl App {
     /// Открывает файл во встроенном редакторе в активной панели.
     pub(super) fn open_editor(&mut self, path: &std::path::Path) {
         match Editor::load(path) {
-            Ok(e) => {
+            Ok(mut e) => {
+                e.tab_width = crate::config::clamp_tab_width(self.config.tab_width);
                 self.active_panel_mut().editor = Some(e);
                 self.panels_dirty = true;
                 self.status = EDITOR_HINT.to_string();
@@ -548,11 +572,9 @@ impl App {
                 }
                 KeyCode::Backspace => modified = ed.backspace(),
                 KeyCode::Delete => modified = ed.delete(),
-                // Tab — 4 пробела (реальный `\t` ломал бы соответствие колонка↔символ).
+                // Tab — настоящая табуляция; на экране — `tab_width` пробелов.
                 KeyCode::Tab => {
-                    for _ in 0..4 {
-                        ed.insert_char(' ');
-                    }
+                    ed.insert_char('\t');
                     modified = true;
                 }
                 KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::ALT) => {

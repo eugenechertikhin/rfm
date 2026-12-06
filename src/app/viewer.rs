@@ -91,7 +91,8 @@ impl App {
 
     pub(super) fn open_viewer(&mut self, path: &std::path::Path) {
         match load_viewer(path, 0, self.config.view_hex, self.config.view_wrap) {
-            Some(v) => {
+            Some(mut v) => {
+                v.set_tab_width(crate::config::clamp_tab_width(self.config.tab_width));
                 self.active_panel_mut().viewer = Some(v);
                 self.panels_dirty = true;
                 self.status = VIEWER_HINT.to_string();
@@ -242,6 +243,7 @@ impl App {
         if turn_off {
             if let Some(mut nv) = load_viewer(&path, 0, false, wrap) {
                 nv.name = name;
+                nv.set_tab_width(crate::config::clamp_tab_width(self.config.tab_width));
                 if let Some(slot) = self.active_panel_mut().viewer.as_mut() {
                     nv.copy = slot.copy.take(); // временная копия живёт, пока открыт просмотр
                     *slot = nv;
@@ -273,9 +275,10 @@ impl App {
             }
         };
         let text = String::from_utf8_lossy(&bytes);
+        let tw = crate::config::clamp_tab_width(self.config.tab_width);
         let lines: Vec<String> = crate::prettify::prettify(kind.unwrap(), &text)
             .lines()
-            .map(sanitize_line)
+            .map(|l| sanitize_line(l, tw))
             .collect();
         if let Some(slot) = self.active_panel_mut().viewer.as_mut() {
             let mut nv = Viewer::from_memory(name, lines);
@@ -530,13 +533,22 @@ struct FileSource {
     scan_pos: u64,
     /// Достигнут ли конец файла при индексации.
     done: bool,
+    /// Ширина табуляции при санитайзинге строк.
+    tab_width: usize,
 }
 
 impl FileSource {
     fn open(path: &std::path::Path) -> Option<Self> {
         let file = File::open(path).ok()?;
         let size = file.metadata().ok()?.len();
-        Some(Self { file, size, index: vec![0], scan_pos: 0, done: size == 0 })
+        Some(Self {
+            file,
+            size,
+            index: vec![0],
+            scan_pos: 0,
+            done: size == 0,
+            tab_width: crate::config::DEFAULT_TAB_WIDTH,
+        })
     }
 
     /// Читает до `len` байт с позиции `off`.
@@ -598,7 +610,7 @@ impl FileSource {
             let end = if i + 1 < self.index.len() { self.index[i + 1] } else { self.size };
             let len = (end - begin).min(MAX_LINE) as usize;
             let bytes = self.read_at(begin, len);
-            out.push(sanitize_line(&String::from_utf8_lossy(trim_eol(&bytes))));
+            out.push(sanitize_line(&String::from_utf8_lossy(trim_eol(&bytes)), self.tab_width));
         }
         out
     }
@@ -638,7 +650,7 @@ impl FileSource {
             };
             for &b in &chunk[..n] {
                 if b == b'\n' {
-                    finalize_line(&line_buf, line_no, query, &mut matches);
+                    finalize_line(&line_buf, line_no, query, self.tab_width, &mut matches);
                     line_no += 1;
                     line_buf.clear();
                     if off + 1 < self.size {
@@ -651,7 +663,7 @@ impl FileSource {
             }
         }
         if !line_buf.is_empty() {
-            finalize_line(&line_buf, line_no, query, &mut matches);
+            finalize_line(&line_buf, line_no, query, self.tab_width, &mut matches);
         }
         self.scan_pos = self.size;
         self.done = true;
@@ -660,12 +672,18 @@ impl FileSource {
 }
 
 /// Ищет `query` в санитайзенной строке `bytes` и добавляет совпадения (непересекающиеся).
-fn finalize_line(bytes: &[u8], line_no: usize, query: Option<&[char]>, out: &mut Vec<(usize, usize)>) {
+fn finalize_line(
+    bytes: &[u8],
+    line_no: usize,
+    query: Option<&[char]>,
+    tab_width: usize,
+    out: &mut Vec<(usize, usize)>,
+) {
     let Some(q) = query else { return };
     if q.is_empty() {
         return;
     }
-    let s = sanitize_line(&String::from_utf8_lossy(bytes));
+    let s = sanitize_line(&String::from_utf8_lossy(bytes), tab_width);
     let lower: Vec<char> = s.chars().map(|c| c.to_ascii_lowercase()).collect();
     let mut i = 0;
     while i + q.len() <= lower.len() {
@@ -766,6 +784,17 @@ impl Viewer {
         }
     }
 
+    /// Ширина табуляции для текста файла. Меняет колонки текста, поэтому найденные
+    /// совпадения сбрасываются (их позиции посчитаны для прежней ширины).
+    pub fn set_tab_width(&mut self, w: usize) {
+        if let Source::File(fs) = &mut self.src {
+            if fs.tab_width != w {
+                fs.tab_width = w;
+                self.find = None;
+            }
+        }
+    }
+
     /// Строки in-memory источника (help/prettify) — для расчёта размеров и тестов.
     pub fn content_lines(&self) -> Option<&Vec<String>> {
         match &self.src {
@@ -853,20 +882,20 @@ impl Viewer {
     }
 }
 
-/// Заменяет непечатные (control) символы на `.`, табы → 4 пробела.
+/// Заменяет непечатные (control) символы на `.`, таб → `tab_width` пробелов.
 /// В ASCII-режиме просмотрщика непечатные байты не выводим в терминал.
-pub(super) fn sanitize_line(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c == '\t' {
-                "    ".to_string()
-            } else if c.is_control() {
-                ".".to_string()
-            } else {
-                c.to_string()
-            }
-        })
-        .collect()
+pub(super) fn sanitize_line(s: &str, tab_width: usize) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c == '\t' {
+            out.extend(std::iter::repeat_n(' ', tab_width));
+        } else if c.is_control() {
+            out.push('.');
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Одна строка hex-дампа: `OFFSET  hh hh .. hh  hh .. hh  |text|` (до 16 байт).

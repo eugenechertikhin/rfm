@@ -195,3 +195,53 @@ fn buttons_row_arrows_pick_button_enter_presses() {
     assert_eq!(app.config.show_hidden, hidden);
     assert_eq!(app.status, "config saved");
 }
+
+/// Приложение с открытыми настройками, выбран пункт `tab_width`.
+fn app_on_tab_width() -> App {
+    let mut app = app_panels(1);
+    let row = row_of(&app, SettingId::TabWidth);
+    app.settings.as_mut().unwrap().sel = row;
+    app
+}
+
+#[test]
+fn tab_width_in_global_section_changes_with_arrows_and_is_clamped() {
+    let mut app = app_on_tab_width();
+    // Пункт — в секции Global, сразу после config_save.
+    assert_eq!(row_of(&app, SettingId::TabWidth), row_of(&app, SettingId::ConfigSave) + 1);
+    assert_eq!(app.config.tab_width, 4);
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(app.config.tab_width, 5);
+    app.handle_key(key(KeyCode::Left));
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!(app.config.tab_width, 3);
+    for _ in 0..10 {
+        app.handle_key(key(KeyCode::Left));
+    }
+    assert_eq!(app.config.tab_width, 1);
+    for _ in 0..20 {
+        app.handle_key(key(KeyCode::Right));
+    }
+    assert_eq!(app.config.tab_width, crate::config::MAX_TAB_WIDTH);
+}
+
+#[test]
+fn tab_width_applies_to_open_editor_and_cancel_restores() {
+    let dir = std::env::temp_dir().join(format!("rfm_settings_tab_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("f.txt");
+    std::fs::write(&path, "\tx\n").unwrap();
+    let mut app = App::new(Config::default());
+    app.open_editor(&path);
+    app.open_settings();
+    let row = row_of(&app, SettingId::TabWidth);
+    app.settings.as_mut().unwrap().sel = row;
+
+    app.handle_key(key(KeyCode::Right)); // 4 → 5, сразу в открытом редакторе
+    assert_eq!(app.active_panel().editor.as_ref().unwrap().tab_width, 5);
+    app.handle_key(key(KeyCode::Esc)); // отмена — откат и в редакторе
+    assert!(app.settings.is_none());
+    assert_eq!(app.config.tab_width, 4);
+    assert_eq!(app.active_panel().editor.as_ref().unwrap().tab_width, 4);
+    std::fs::remove_dir_all(&dir).ok();
+}

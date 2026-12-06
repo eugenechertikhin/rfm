@@ -46,6 +46,7 @@ pub(super) fn setting_label_value(app: &App, id: SettingId, editing: Option<&cra
             }
             .to_string(),
         ),
+        SettingId::TabWidth => ("tab_width", crate::config::clamp_tab_width(c.tab_width).to_string()),
         SettingId::PanelView(i) => (
             "file_list_view",
             match app.panels.get(i).and_then(|p| p.view_override) {

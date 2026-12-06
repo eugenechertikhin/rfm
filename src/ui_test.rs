@@ -515,3 +515,33 @@ fn fullscreen_editor_takes_whole_panel_area() {
     assert_eq!(app.panels[1].area.width, 40);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Таб в редакторе рисуется `tab_width` пробелами; курсор на табе — на его первой ячейке.
+#[test]
+fn editor_renders_tab_as_spaces_with_cursor_on_first_cell() {
+    use ratatui::{backend::TestBackend, Terminal};
+    let dir = std::env::temp_dir().join(format!("rfm_ui_tab_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("f.txt");
+    std::fs::write(&path, "\tqz\n").unwrap();
+    let mut app = crate::app::App::new(crate::config::Config::default());
+    app.config.show_clock = false;
+    let mut ed = crate::app::Editor::load(&path).unwrap();
+    ed.tab_width = 3;
+    app.active_panel_mut().editor = Some(ed);
+    let theme = app.theme.clone();
+    let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
+    term.draw(|f| render(f, &mut app)).unwrap();
+    let buf = term.backend().buffer().clone();
+    let (qx, y) = (0..buf.area.height)
+        .find_map(|y| (0..buf.area.width).find(|&x| buf[(x, y)].symbol() == "q").map(|x| (x, y)))
+        .unwrap();
+    // Перед 'q' — 3 пробела таба (не `.`); первая ячейка — курсор, остальные — обычные.
+    for dx in 1..=3 {
+        assert_eq!(buf[(qx - dx, y)].symbol(), " ");
+    }
+    assert_eq!(buf[(qx - 3, y)].bg, theme.cursor_bg);
+    assert_ne!(buf[(qx - 2, y)].bg, theme.cursor_bg);
+    assert_ne!(buf[(qx - 1, y)].bg, theme.cursor_bg);
+    std::fs::remove_dir_all(&dir).ok();
+}

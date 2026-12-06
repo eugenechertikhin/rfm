@@ -81,6 +81,15 @@ pub struct ArchiveConfig {
     pub list_command: String,
 }
 
+/// Ширина табуляции по умолчанию и допустимый диапазон.
+pub const DEFAULT_TAB_WIDTH: usize = 4;
+pub const MAX_TAB_WIDTH: usize = 8;
+
+/// Приводит ширину табуляции к диапазону `1..=MAX_TAB_WIDTH` (значение из конфига могло быть любым).
+pub fn clamp_tab_width(w: usize) -> usize {
+    w.clamp(1, MAX_TAB_WIDTH)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -103,6 +112,8 @@ pub struct Config {
     pub view_prettify_max_mb: u64,
     /// Когда сохранять конфиг: `always` / `on-change` / `on-save`.
     pub config_save: SaveMode,
+    /// Ширина табуляции: `\t` в просмотрщике и редакторе показывается этим числом пробелов.
+    pub tab_width: usize,
     /// Типы архивов (секции `[[archive]]`). Массив таблиц — после всех скаляров.
     #[serde(rename = "archive")]
     pub archives: Vec<ArchiveConfig>,
@@ -126,6 +137,7 @@ impl Default for Config {
             view_wrap: false,
             view_prettify_max_mb: 50,
             config_save: SaveMode::default(),
+            tab_width: DEFAULT_TAB_WIDTH,
             archives: Vec::new(),
             themes: Vec::new(),
         }
